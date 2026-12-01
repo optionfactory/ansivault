@@ -17,7 +17,8 @@ including multiple passwords through
   - on a vault: opens it decrypted in an editor.
 - **Edit vaults in place**: a gutter icon on every vault opens it decrypted, side by side;
   the text is encrypted back when saved or when the editor is closed, keeping the vault id (like `ansible-vault edit`).
-- **Reads your ansible configuration**: `ansible.cfg` and `ANSIBLE_*` variables, password files, `prompt` passwords
+- **Reads your ansible configuration**: `ansible.cfg` and `ANSIBLE_*` variables, password files and password scripts
+  (also `*-client` scripts with vault ids, to get the passwords from a secret manager), `prompt` passwords
   saved in the IDE credential store, `vault_identity_list`, `vault_encrypt_identity`, `vault_id_match`.
 - **Shows where the passwords come from**: <kbd>Settings</kbd> > <kbd>Tools</kbd> > <kbd>AnsiVault Configuration</kbd>
   lists the config files searched, the vault settings found and the password source of each vault id.
@@ -94,6 +95,37 @@ is configured) are requested once, in a single dialog, and saved in the IDE cred
 vault's own vault id is used first, then the others are tried (only its own with `vault_id_match`), asking them only when
 needed; to encrypt, only the password of the encrypt vault id is needed.
 
+**Password scripts.** An executable password file is run, like ansible does, and its output is the password: the passwords
+can come from a secret manager without being stored on the computer.
+
+- a script whose name (without extension) ends in `-client` is run as `script --vault-id <id>`: one script for all the vault ids;
+  it exits with code `2` when it has no password for that vault id;
+- any other script is run without arguments;
+- the password is the whole standard output, without leading and trailing line breaks: messages go to standard error;
+- the script runs in the directory of the `ansible.cfg` that defines it, with the environment of your login shell;
+- it is run with a cancellable progress (it can wait for you to unlock the secret manager) and stopped after 2 minutes;
+- a password from a script is never saved: if the script fails, the error is shown, nothing is asked;
+- scripts are run only in [trusted projects](https://www.jetbrains.com/help/idea/project-security.html).
+
+A plain script gives the password of one vault id:
+
+```sh
+#!/bin/sh
+# vault-pass/password.sh, used as: vault_password_file = vault-pass/password.sh
+exec my-secret-manager get "ansible-vault"   # prints the password
+```
+
+A client script gives the passwords of all the vault ids:
+
+```sh
+#!/bin/sh
+# vault-pass/secrets-client.sh, used as: vault_identity_list = dev@vault-pass/secrets-client.sh, prod@vault-pass/secrets-client.sh
+[ "$1" = "--vault-id" ] || exit 1
+exec my-secret-manager get "ansible-vault/$2"   # prints the password of the vault id; exits with 2 if there is none
+```
+
+The [`playground`](playground/README.md) has a working example of both (`vault-pass/stage.sh` and `vault-pass/secrets-client.sh`).
+
 **Vault ids.** Vaults encrypted with the `default` vault id are written as `$ANSIBLE_VAULT;1.1;AES256`, any other vault id as
 `$ANSIBLE_VAULT;1.2;AES256;<vault id>`. With several vault ids the one used to encrypt comes from the project setting
 (<kbd>Settings</kbd> > <kbd>Tools</kbd> > <kbd>AnsiVault Configuration</kbd>), else `vault_encrypt_identity`.
@@ -117,13 +149,21 @@ needed; to encrypt, only the password of the encrypt vault id is needed.
 - **"Multiple vault ids (...): choose the one to encrypt with"**: set `vault_encrypt_identity`, or the vault id in the settings.
 - **Environment variables are ignored**: the IDE sees the environment it was started with. On macOS an IDE started from the Dock
   does not get the variables of your shell: start it from a terminal, or put the settings in `ansible.cfg`.
+- **A password script fails in the IDE but works in a terminal**: the script runs without a terminal. If it needs to unlock a
+  secret manager, configure the manager to ask with a graphical prompt, or unlock it in a terminal first. The error notification
+  shows the exit code and the standard error of the script.
+- **"Vault password scripts are not run in untrusted projects"**: trust the project, from the Safe Mode banner
+  or by adding its directory in <kbd>Settings</kbd> > <kbd>Build, Execution, Deployment</kbd> > <kbd>Trusted Locations</kbd>.
+- **"... exited but its output is still open"**: a process the script starts in background (e.g. an agent) inherits its output;
+  start it with its output redirected (`> /dev/null 2>&1`).
 - **"Cannot access native keychain" on Linux**: the IDE credential store needs `libsecret` (e.g. `sudo apt-get install libsecret-1-0 gnome-keyring`);
   without it the passwords are kept only until the IDE is closed.
 - **The settings tree is the place to start**: it shows exactly what the plugin reads and from where.
 
 ### Limitations
 
-- Executable password files (scripts, `*-client`) are read as text, not executed.
+- A password file that is itself encrypted with ansible-vault is not supported.
+- Password scripts are run through the operating system: on Windows a shell script needs an interpreter associated with it.
 - Ansible reads only the first configuration file found; the plugin looks for each setting in the next files too.
 - Only the `AES256` cipher (the one used by every ansible version since 2.0) is supported.
 

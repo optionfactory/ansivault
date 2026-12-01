@@ -1,6 +1,9 @@
 package net.optionfactory.jetbrains.ansivault
 
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.util.ThrowableComputable
+import com.intellij.util.EnvironmentUtil
 import com.intellij.openapi.project.Project
 import net.optionfactory.jetbrains.ansivault.configuration.CredentialManager
 import net.optionfactory.jetbrains.ansivault.crypto.VaultHandler
@@ -8,6 +11,7 @@ import net.optionfactory.jetbrains.ansivault.crypto.data.VaultInfo
 import net.optionfactory.jetbrains.ansivault.crypto.data.VaultInfo.Companion.DEFAULT_VAULT_ID
 import net.optionfactory.jetbrains.ansivault.crypto.decoders.WrongPasswordException
 import net.optionfactory.jetbrains.ansivault.ui.DialogBox
+import net.optionfactory.jetbrains.ansivault.ui.VaultDecryption
 import org.ini4j.Ini
 import java.io.File
 import java.io.IOException
@@ -47,9 +51,16 @@ class AnsibleVaultSecret(
             val needed = lookup.sources
                 .filter { wanted == null || it.vaultId == wanted }
                 .ifEmpty { lookup.sources }
+            val scripts = needed.filter { it.script }
+            val fromScripts = if (scripts.isEmpty()) emptyMap() else runScripts(project, scripts, lookup.scriptsAllowed) ?: return null
             val passwords = linkedMapOf<String, String>()
             val toAsk = mutableListOf<String>()
             needed.forEach { source ->
+                fromScripts[source.vaultId]?.let {
+                    // never falls back to asking (and saving) a password a script should give
+                    passwords[source.vaultId] = it
+                    return@forEach
+                }
                 val fromFile = source.file?.let { readPasswordFile(it) }
                 if (source.file != null && fromFile == null) {
                     logger.warn("Vault password file for '${source.vaultId}' not readable: ${source.file}")
@@ -70,6 +81,28 @@ class AnsibleVaultSecret(
             )
         }
 
+        /** Runs the password scripts with a cancellable progress; null (after showing the error) when one fails. */
+        private fun runScripts(project: Project, scripts: List<VaultLookup.PasswordSource>, allowed: Boolean): Map<String, String>? {
+            if (!allowed) {
+                VaultDecryption.showError(project, IOException("Vault password scripts are not run in untrusted projects: trust the project to run ${scripts.joinToString { it.file.toString() }}"))
+                return null
+            }
+            return try {
+                ProgressManager.getInstance().runProcessWithProgressSynchronously(ThrowableComputable<Map<String, String>, IOException> {
+                    val indicator = ProgressManager.getInstance().progressIndicator
+                    // the shell environment: an IDE started from the desktop has a minimal PATH
+                    val environment = EnvironmentUtil.getEnvironmentMap()
+                    scripts.associate { source ->
+                        indicator?.text = "Running ${source.file}"
+                        source.vaultId to PasswordScript.run(source.file!!, source.vaultId, source.workDir, environment, isCancelled = { indicator?.isCanceled == true })
+                    }
+                }, "Getting the vault passwords", true, project)
+            } catch (e: IOException) {
+                VaultDecryption.showError(project, e)
+                null
+            }
+        }
+
         /** Parses ansible's `label@source, other@prompt` list; a source without a label gets [defaultVaultId]. */
         fun parseVaultIdentityList(list: String, defaultVaultId: String = DEFAULT_VAULT_ID): List<Pair<String, String>> {
             return list.split(",")
@@ -86,12 +119,13 @@ class AnsibleVaultSecret(
                 }
         }
 
-        // shortcut: executable password files (scripts / *-client) are read as text, not executed
+        /** The whole content without surrounding whitespace, like ansible; executable files are run by [PasswordScript]. */
+        // shortcut: a password file that is itself a vault (ansible decrypts it) is not supported, add it if someone needs it
         internal fun readPasswordFile(path: Path): String? {
             if (!path.exists() || !path.isRegularFile() || !path.isReadable()) {
                 return null
             }
-            return Files.readAllLines(path, Charsets.UTF_8).firstOrNull()?.trim()?.ifEmpty { null }
+            return Files.readString(path, Charsets.UTF_8).trim().ifEmpty { null }
         }
     }
 
@@ -160,7 +194,7 @@ class AnsibleVaultSecret(
          * A setting value, where it comes from ([origin]: an environment variable or a config file)
          * and the directory relative paths in it are resolved against.
          */
-        class Value(val value: String, private val baseDir: Path, val origin: String) {
+        class Value(val value: String, val baseDir: Path, val origin: String) {
             /** Resolves a password file path; null for ansible's `prompt`. */
             fun resolve(path: String): Path? {
                 return if (path == PROMPT) null else baseDir.resolve(path.replaceFirst(Regex("^~"), System.getProperty("user.home")))

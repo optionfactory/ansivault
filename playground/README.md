@@ -9,11 +9,17 @@ Passwords, **for testing only**:
 |---|---|---|
 | `dev` | `dev-password` | file `vault-pass/dev.txt` |
 | `prod` | `prod-password` | `prompt`: asked by the plugin, then saved in the IDE credential store |
+| `ops` | `ops-password` | client script `vault-pass/secrets-client.sh`, run with `--vault-id ops` |
+| `qa` | `qa-password` | the same client script, run with `--vault-id qa` |
+| `stage` | `stage-password` | plain script `vault-pass/stage.sh` (`echo "stage-password"`), run without arguments |
+
+Every kind of password source is covered: a plain file (`dev`), `prompt` (`prod`), a client script giving the passwords
+of two vault ids (`ops`, `qa`), a plain script (`stage`), and a 1.1 vault without vault id (`legacy_token`).
 
 | File | Content |
 |---|---|
 | `ansible.cfg` | `vault_identity_list = dev@vault-pass/dev.txt, prod@prompt`, `vault_encrypt_identity = dev` |
-| `group_vars/all/vars.yml` | properties: plain values to encrypt, inline vaults (`dev`, `prod`, a 1.1 vault without vault id, `!vault \|-`, a nested key) |
+| `group_vars/all/vars.yml` | properties: plain values to encrypt, inline vaults (`dev`, `prod`, `ops`, `qa`, `stage`, a 1.1 vault without vault id, `!vault \|-`, a nested key) |
 | `group_vars/all/vault.yml` | whole file vault (`dev`) |
 | `group_vars/all/vault_prod.yml` | whole file vault (`prod`) |
 | `broken/broken.yml` | vaults that must fail: wrong password, unsupported cipher, not hexadecimal |
@@ -73,6 +79,21 @@ The shortcut is <kbd>Ctrl+Alt+Shift+A</kbd> (<kbd>⌘⌥⇧A</kbd> on macOS); th
 - [ ] Open `prod_api_key` (or `vault_prod.yml`): a dialog asks the `prod` password; type `prod-password`: it opens, and the next time it is not asked.
 - [ ] **Forget Saved Passwords**, open `prod_api_key` again and type a wrong password: a dialog says the saved password of `prod`
   is wrong and offers to type it again; answer yes and type `prod-password`: it opens. Answer no instead: nothing happens.
+
+### Password scripts
+
+- [ ] Settings tree: `ops` and `qa` are "client script .../secrets-client.sh --vault-id ops" / "--vault-id qa", `stage` is
+  "script .../stage.sh", all without warnings.
+- [ ] Open `ops_token`, `qa_token` and `stage_token`: they open without asking anything (a short progress may appear);
+  `ops_token` and `qa_token` get two different passwords from the same script.
+- [ ] Edit and save them: re-encrypted with `;ops`, `;qa` and `;stage`.
+- [ ] In `secrets-client.sh` change `ops)` to `opz)`, open `ops_token`: error notification "did not find a secret for vault id 'ops'",
+  with the script's message; nothing is asked or saved. Restore the script.
+- [ ] Add `sleep 300` at the top of `stage.sh`, open `stage_token`: a progress with **Cancel** appears; cancel it: notification "cancelled". Restore it.
+- [ ] Add `echo debug` before the password in `stage.sh`: the password is wrong (stdout is the password) and an error is shown. Restore it.
+- [ ] Open a fresh copy of the playground choosing **Preview in Safe Mode** (untrusted): the tree warns that the scripts are not run,
+  and opening `ops_token` shows "not run in untrusted projects".
+- [ ] Set `vault_encrypt_identity = ops` and encrypt a value: no password asked, the vault is `;ops`. Restore it.
 
 ### Errors (`broken/broken.yml`)
 

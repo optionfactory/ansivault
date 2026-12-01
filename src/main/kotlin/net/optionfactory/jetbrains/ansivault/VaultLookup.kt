@@ -1,5 +1,6 @@
 package net.optionfactory.jetbrains.ansivault
 
+import com.intellij.ide.impl.isTrusted
 import com.intellij.openapi.project.Project
 import net.optionfactory.jetbrains.ansivault.AnsibleVaultSecret.AnsibleConfig
 import net.optionfactory.jetbrains.ansivault.configuration.CredentialManager
@@ -24,6 +25,8 @@ class VaultLookup(
     /** The vault id used to encrypt, null when it has to be chosen (several vault ids, none configured). */
     val encryptVaultId: EncryptVaultId?,
     val vaultIdMatch: Boolean,
+    /** Password scripts are run only in trusted projects. */
+    val scriptsAllowed: Boolean = true,
 ) {
     /** A config file location; [path] is null when not set (ANSIBLE_CONFIG) or not found (in the project). */
     data class ConfigFile(val label: String, val path: Path?, val exists: Boolean, val inUse: Boolean)
@@ -41,11 +44,13 @@ class VaultLookup(
         val vaultId: String,
         val file: Path?,
         val fileStatus: FileStatus?,
-        /** Executable password files are scripts for ansible: here they are read as text, not run. */
-        val executable: Boolean,
+        /** An executable password file: run by [PasswordScript], its stdout is the password. */
+        val script: Boolean,
         val saved: Boolean,
         /** The setting that defines this source, with its origin; null when nothing is configured. */
         val definedBy: String?,
+        /** Where a script runs: the directory of the ansible.cfg that defines it (where ansible is usually run). */
+        val workDir: Path? = null,
     ) {
         val fromFile: Boolean get() = fileStatus == FileStatus.READABLE
     }
@@ -66,31 +71,40 @@ class VaultLookup(
                 config = AnsibleConfig.load(project),
                 isSaved = { vaultId -> CredentialManager.getPassword(project, vaultId) != null },
                 projectEncryptVaultId = VaultSettings.getInstance(project).state.encryptVaultId,
+                // experimental in 2024.3, but the public API JetBrains' own plugins use before running project code
+                // shortcut: deprecated since 2025.2, use TrustedProjects.isProjectTrusted(project) when pluginSinceBuild >= 252
+                scriptsAllowed = @Suppress("UnstableApiUsage") project.isTrusted(),
             )
         }
 
-        internal fun resolve(config: AnsibleConfig, isSaved: (String) -> Boolean, projectEncryptVaultId: String): VaultLookup {
+        internal fun resolve(
+            config: AnsibleConfig,
+            isSaved: (String) -> Boolean,
+            projectEncryptVaultId: String,
+            scriptsAllowed: Boolean = true,
+        ): VaultLookup {
             val values = SETTINGS.associateWith { config.get(it) }
             val defaultVaultId = values[VAULT_IDENTITY]?.value ?: DEFAULT_VAULT_ID
 
             // vault id -> password file (null = prompt); same order as ansible: identity list, then password file
             val configured = values[VAULT_IDENTITY_LIST]?.let { list ->
                 AnsibleVaultSecret.parseVaultIdentityList(list.value, defaultVaultId)
-                    .map { (id, source) -> Triple(id, list.resolve(source), "$VAULT_IDENTITY_LIST in ${list.origin}") }
+                    .map { (id, source) -> Configured(id, list.resolve(source), "$VAULT_IDENTITY_LIST in ${list.origin}", list.baseDir) }
             }.orEmpty() + listOfNotNull(values[VAULT_PASSWORD_FILE]?.let {
-                Triple(defaultVaultId, it.resolve(it.value), "$VAULT_PASSWORD_FILE in ${it.origin}")
+                Configured(defaultVaultId, it.resolve(it.value), "$VAULT_PASSWORD_FILE in ${it.origin}", it.baseDir)
             })
 
-            val sources = configured.ifEmpty { listOf(Triple(defaultVaultId, null, null)) }
-                .distinctBy { it.first }
-                .map { (vaultId, file, definedBy) ->
+            val sources = configured.ifEmpty { listOf(Configured(defaultVaultId, null, null, null)) }
+                .distinctBy { it.vaultId }
+                .map { (vaultId, file, definedBy, workDir) ->
                     PasswordSource(
                         vaultId = vaultId,
                         file = file,
                         fileStatus = file?.let { fileStatus(it) },
-                        executable = file != null && file.isRegularFile() && Files.isExecutable(file),
+                        script = file != null && PasswordScript.isScript(file),
                         saved = isSaved(vaultId),
                         definedBy = definedBy,
+                        workDir = workDir,
                     )
                 }
 
@@ -105,8 +119,11 @@ class VaultLookup(
                 sources = sources,
                 encryptVaultId = encryptVaultId,
                 vaultIdMatch = values[VAULT_ID_MATCH]?.value?.lowercase() in TRUE,
+                scriptsAllowed = scriptsAllowed,
             )
         }
+
+        private data class Configured(val vaultId: String, val file: Path?, val definedBy: String?, val workDir: Path?)
 
         private fun usedBy(path: Path?, values: Map<String, AnsibleConfig.Value?>): Boolean {
             return path != null && values.values.any { it?.origin == path.toString() }
@@ -116,6 +133,7 @@ class VaultLookup(
             return when {
                 !file.exists() -> FileStatus.MISSING
                 !file.isRegularFile() || !file.isReadable() -> FileStatus.UNREADABLE
+                PasswordScript.isScript(file) -> FileStatus.READABLE // run, not read: its password is not known here
                 AnsibleVaultSecret.readPasswordFile(file) == null -> FileStatus.EMPTY
                 else -> FileStatus.READABLE
             }

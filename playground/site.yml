@@ -15,6 +15,9 @@
           prod_api_key: "{{ app.prod_api_key }}"
           legacy_token: "{{ app.legacy_token }}"
           strip_chomping: "{{ app.strip_chomping }}"
+          ops_token: "{{ app.ops_token }}"
+          qa_token: "{{ app.qa_token }}"
+          stage_token: "{{ app.stage_token }}"
           nested_hidden: "{{ nested.deeply.hidden }}"
 
     - name: Whole file vaults (group_vars/all/vault.yml, vault_prod.yml)

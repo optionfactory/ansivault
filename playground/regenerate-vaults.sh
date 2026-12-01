@@ -11,6 +11,9 @@ printf 'prod-password\n' > "$PROD"
 DEV_ID="dev@vault-pass/dev.txt"
 PROD_ID="prod@$PROD"
 DEFAULT_ID="default@vault-pass/dev.txt"   # a 1.1 vault without vault id, encrypted with the dev password
+OPS_ID="ops@vault-pass/secrets-client.sh"  # the scripts give the passwords to ansible-vault too
+QA_ID="qa@vault-pass/secrets-client.sh"
+STAGE_ID="stage@vault-pass/stage.sh"
 
 inline() { # inline <vault id source> <encrypt id> <name> <value> [indent]
   ansible-vault encrypt_string --vault-id "$1" --encrypt-vault-id "$2" --name "$3" "$4" 2>/dev/null | sed "s/^/${5:-}/"
@@ -39,6 +42,10 @@ echo "  # --- 1.1 vault without vault id: decrypted by trying every password (de
 inline "$DEFAULT_ID" default legacy_token "legacy-token-value" "  "
 echo "  # --- block scalar with strip chomping indicator (!vault |-): also recognised"
 inline "$DEV_ID" dev strip_chomping "chomped-value" "  " | sed 's/!vault |$/!vault |-/'
+echo "  # --- passwords from scripts: ops and qa (same client script, run with --vault-id ops / qa), stage (plain script)"
+inline "$OPS_ID" ops ops_token "ops-token-value" "  "
+inline "$QA_ID" qa qa_token "qa-token-value" "  "
+inline "$STAGE_ID" stage stage_token "stage-token-value" "  "
 echo "nested:"
 echo "  deeply:"
 echo "    # --- the vault editor tab is named after the key path: vars.yml: nested.deeply.hidden"

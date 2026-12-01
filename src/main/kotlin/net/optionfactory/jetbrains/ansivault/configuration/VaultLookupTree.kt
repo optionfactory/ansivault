@@ -1,5 +1,6 @@
 package net.optionfactory.jetbrains.ansivault.configuration
 
+import net.optionfactory.jetbrains.ansivault.PasswordScript
 import net.optionfactory.jetbrains.ansivault.VaultLookup
 import net.optionfactory.jetbrains.ansivault.VaultLookup.FileStatus
 
@@ -61,8 +62,11 @@ object VaultLookupTree {
             val fallback = if (source.saved) "saved in the IDE credential store" else "asked when needed, then saved in the IDE credential store"
             val (text, kind) = when (source.fileStatus) {
                 null -> "prompt: $fallback" to if (source.saved) Kind.OK else Kind.INFO
-                FileStatus.READABLE -> "file ${source.file}" + (if (source.executable) " (executable: read as text, not run)" else "") to
-                    if (source.executable) Kind.WARNING else Kind.OK
+                FileStatus.READABLE -> when {
+                    !source.script -> "file ${source.file}" to Kind.OK
+                    !lookup.scriptsAllowed -> "${scriptText(source)}: not run, the project is not trusted" to Kind.WARNING
+                    else -> scriptText(source) to Kind.OK
+                }
                 FileStatus.MISSING -> "file ${source.file} not found: $fallback" to Kind.WARNING
                 FileStatus.EMPTY -> "file ${source.file} is empty: $fallback" to Kind.WARNING
                 FileStatus.UNREADABLE -> "file ${source.file} not readable: $fallback" to Kind.WARNING
@@ -76,6 +80,11 @@ object VaultLookupTree {
         }
         val detail = if (lookup.vaultIdMatch) "vault_id_match: a vault is decrypted only with the password of its vault id" else "tried in this order"
         return Node("Vault passwords", detail, Kind.GROUP, children)
+    }
+
+    private fun scriptText(source: VaultLookup.PasswordSource): String {
+        val file = source.file ?: return "script"
+        return if (PasswordScript.isClient(file)) "client script $file --vault-id ${source.vaultId}" else "script $file"
     }
 
     private fun encryption(lookup: VaultLookup): Node {

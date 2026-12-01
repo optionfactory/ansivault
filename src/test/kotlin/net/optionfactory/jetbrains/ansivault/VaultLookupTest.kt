@@ -115,4 +115,22 @@ class VaultLookupTest {
         val nested = VaultLookupTree.pathShortener("/home/me/proj", "/home/me")
         assertEquals("a.cfg and ~/b.cfg", nested("/home/me/proj/a.cfg and /home/me/b.cfg"))
     }
+
+    @Test
+    fun `executable password files are scripts, run only in trusted projects`() {
+        val cfg = write(project.resolve("ansible.cfg"), "[defaults]\nvault_identity_list = ops@bin/secrets-client.sh\n")
+        val script = write(cfg.parent.resolve("bin/secrets-client.sh"), "#!/bin/sh\necho x\n")
+        script.toFile().setExecutable(true)
+
+        val source = lookup().sources.single()
+        assertTrue(source.script)
+        assertEquals(FileStatus.READABLE, source.fileStatus)
+        assertEquals(project, source.workDir)
+        assertTrue(VaultLookupTree.build(lookup())[2].children.single().text.contains("client script $script --vault-id ops"))
+
+        val untrusted = VaultLookup.resolve(AnsibleConfig.load(project, emptyMap<String, String>()::get, home), { false }, "", scriptsAllowed = false)
+        val node = VaultLookupTree.build(untrusted)[2].children.single()
+        assertEquals(VaultLookupTree.Kind.WARNING, node.kind)
+        assertTrue(node.text, node.text.contains("not run, the project is not trusted"))
+    }
 }
