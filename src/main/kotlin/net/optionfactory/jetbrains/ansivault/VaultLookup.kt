@@ -1,6 +1,6 @@
 package net.optionfactory.jetbrains.ansivault
 
-import com.intellij.ide.impl.isTrusted
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.project.Project
 import net.optionfactory.jetbrains.ansivault.AnsibleVaultSecret.AnsibleConfig
 import net.optionfactory.jetbrains.ansivault.configuration.CredentialManager
@@ -71,9 +71,7 @@ class VaultLookup(
                 config = AnsibleConfig.load(project),
                 isSaved = { vaultId -> CredentialManager.getPassword(project, vaultId) != null },
                 projectEncryptVaultId = VaultSettings.getInstance(project).state.encryptVaultId,
-                // experimental in 2024.3, but the public API JetBrains' own plugins use before running project code
-                // shortcut: deprecated since 2025.2, use TrustedProjects.isProjectTrusted(project) when pluginSinceBuild >= 252
-                scriptsAllowed = @Suppress("UnstableApiUsage") project.isTrusted(),
+                scriptsAllowed = TrustedProjects.isProjectTrusted(project),
             )
         }
 
