@@ -130,10 +130,15 @@
 ### Build
 - `-PverifyIde` reports a malformed value instead of failing with an index error
 
-## [Unreleased]
+## [0.0.17]
 ### Added
 - Executable vault password files are run like ansible does: a `*-client` script gets `--vault-id <id>`, any other script no arguments; the password is the script output, never saved. Run with a cancellable progress and a timeout, in the directory of the `ansible.cfg` defining it, with the login shell environment, only in trusted projects
 - The settings tree shows password scripts and client scripts, with a warning in untrusted projects
 - Playground: `ops` and `qa` vault ids from one client script, `stage` from a plain script; README examples of both kinds of script
 ### Changed
 - A plain password file is read whole, without surrounding whitespace, like ansible (was only its first line)
+### Build
+- Gradle wrapper 9.9.3
+
+## [Unreleased]
+### In development
