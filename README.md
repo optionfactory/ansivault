@@ -189,7 +189,7 @@ The [`playground`](playground/README.md) has a working example of both (`vault-p
 
 ## Compatibility
 
-IntelliJ-based IDEs 2024.3 to 2026.3 (build 243 to 263.*), verified with the IntelliJ Plugin Verifier.
+IntelliJ-based IDEs 2025.2 to 2026.3 (build 252 to 263.*), verified with the IntelliJ Plugin Verifier.
 
 ## Development
 

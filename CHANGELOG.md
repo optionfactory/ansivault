@@ -141,4 +141,5 @@
 - Gradle wrapper 9.9.3
 
 ## [Unreleased]
-### In development
+### Changed
+- Minimum IDE version is 2025.2 (build 252): the trusted project check uses the stable `TrustedProjects.isProjectTrusted`, no more deprecated or experimental API usages
