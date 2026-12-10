@@ -140,6 +140,11 @@
 ### Build
 - Gradle wrapper 9.9.3
 
-## [Unreleased]
+## [0.0.18]
 ### Changed
 - Minimum IDE version is 2025.2 (build 252): the trusted project check uses the stable `TrustedProjects.isProjectTrusted`, no more deprecated or experimental API usages
+### Build
+- Kotlin 2.5.0, Qodana 2026.3.2
+
+## [Unreleased]
+### In development
